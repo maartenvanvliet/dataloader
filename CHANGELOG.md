@@ -3,6 +3,8 @@
 ## v2.0.0-dev (unreleased)
 
 - Breaking Feature: Automatically handle sync vs async for the ecto dataloader source ([#146](https://github.com/absinthe-graphql/dataloader/pull/146)). Other dataloader source implementations need to add an `async?` function to comply with the protocol.
+- Improvement: `Dataloader.run/1` no longer copies the results loaded so far to the tasks that load new ones, for the Ecto and KV sources
+- Bug Fix: Ecto source no longer crashes when a batch that failed is loaded again
 - Improvement: KV source no longer double wraps results in `{:ok, {:ok, value}} tuples` when you return an OK tuple while using the tuple policy ([#145](https://github.com/absinthe-graphql/dataloader/pull/145))
 
 ## v1

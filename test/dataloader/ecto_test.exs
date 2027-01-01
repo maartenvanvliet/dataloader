@@ -506,6 +506,59 @@ defmodule Dataloader.EctoTest do
     end
   end
 
+  test "what was loaded before is kept, and not copied to the tasks" do
+    test_pid = self()
+    [user1, user2] = for name <- ["Ben", "Bruce"], do: Repo.insert!(%User{username: name})
+
+    query = fn queryable, _ ->
+      send(test_pid, {:heap, Dataloader.TestHeap.largest(test_pid)})
+      queryable
+    end
+
+    loader =
+      Dataloader.new()
+      |> Dataloader.add_source(Test, Dataloader.Ecto.new(Repo, query: query))
+      |> Dataloader.put(Test, User, user1.id, %{user1 | username: Enum.to_list(1..100_000)})
+      |> Dataloader.load(Test, User, user2.id)
+      |> Dataloader.run()
+
+    # The list alone is 200_000 words.
+    assert_received {:heap, words}
+    assert words < 100_000
+
+    assert %{username: [1 | _]} = Dataloader.get(loader, Test, User, user1.id)
+    assert %{username: "Bruce"} = Dataloader.get(loader, Test, User, user2.id)
+  end
+
+  @tag :capture_log
+  test "a batch that failed can be loaded again, and keeps what it had" do
+    [user1, user2] = for name <- ["Ben", "Bruce"], do: Repo.insert!(%User{username: name})
+    {:ok, fail?} = Agent.start_link(fn -> true end)
+
+    query = fn queryable, _ ->
+      if Agent.get(fail?, & &1), do: raise("failed")
+      queryable
+    end
+
+    load = fn loader, id -> loader |> Dataloader.load(Test, User, id) |> Dataloader.run() end
+
+    loader =
+      Dataloader.new(get_policy: :tuples)
+      |> Dataloader.add_source(Test, Dataloader.Ecto.new(Repo, query: query))
+      |> load.(user1.id)
+
+    assert {:error, _} = Dataloader.get(loader, Test, User, user1.id)
+
+    Agent.update(fail?, fn _ -> false end)
+    loader = load.(loader, user1.id)
+    assert {:ok, %User{}} = Dataloader.get(loader, Test, User, user1.id)
+
+    Agent.update(fail?, fn _ -> true end)
+    loader = load.(loader, user2.id)
+    assert {:ok, %User{}} = Dataloader.get(loader, Test, User, user1.id)
+    assert {:error, _} = Dataloader.get(loader, Test, User, user2.id)
+  end
+
   test "when there are many batches (more than 32)" do
     source =
       Dataloader.Ecto.new(

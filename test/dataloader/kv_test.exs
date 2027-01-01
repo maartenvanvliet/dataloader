@@ -205,6 +205,31 @@ defmodule Dataloader.KVTest do
     assert not_found_users == [nil]
   end
 
+  test "what was loaded before is kept, and not copied to the tasks" do
+    test_pid = self()
+
+    query = fn _batch_key, ids ->
+      send(test_pid, {:heap, Dataloader.TestHeap.largest(test_pid)})
+      Map.new(ids, &{&1, Enum.to_list(1..100_000)})
+    end
+
+    loader =
+      Dataloader.new()
+      |> Dataloader.add_source(Test, Dataloader.KV.new(query))
+      |> Dataloader.load(Test, :lists, 1)
+      |> Dataloader.run()
+
+    assert_received {:heap, _}
+
+    loader = loader |> Dataloader.load(Test, :lists, 2) |> Dataloader.run()
+
+    # The list alone is 200_000 words.
+    assert_received {:heap, words}
+    assert words < 100_000
+
+    assert [[1 | _], [1 | _]] = Dataloader.get_many(loader, Test, :lists, [1, 2])
+  end
+
   defp query(batch_key, ids, test_pid) do
     send(test_pid, :querying)
 

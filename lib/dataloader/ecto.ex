@@ -388,6 +388,17 @@ if Code.ensure_loaded?(Ecto) do
       schema
     end
 
+    @doc false
+    # A batch that failed is an error as a whole. Loading from it again replaces
+    # that error, and a later failure doesn't throw away what was loaded before.
+    def __merge_results__(cached, new) do
+      Map.merge(cached, new, fn
+        _, {:ok, v1}, {:ok, v2} -> {:ok, Map.merge(v1, v2)}
+        _, {:ok, _} = loaded, {:error, _} -> loaded
+        _, {:error, _}, result -> result
+      end)
+    end
+
     defimpl Dataloader.Source do
       def run(source) do
         results =
@@ -395,10 +406,7 @@ if Code.ensure_loaded?(Ecto) do
             async?: Dataloader.Source.async?(source)
           )
 
-        results =
-          Map.merge(source.results, results, fn _, {:ok, v1}, {:ok, v2} ->
-            {:ok, Map.merge(v1, v2)}
-          end)
+        results = Dataloader.Ecto.__merge_results__(source.results, results)
 
         %{source | results: results, batches: %{}}
       end

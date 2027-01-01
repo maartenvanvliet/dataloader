@@ -60,6 +60,11 @@ defmodule Dataloader.KV do
     }
   end
 
+  @doc false
+  def __merge_results__(cached, new) do
+    Map.merge(cached, new, fn _, v1, v2 -> Map.merge(v1, v2) end)
+  end
+
   defimpl Dataloader.Source do
     defp merge_results(existing_results, new_results) do
       new_results
@@ -85,9 +90,7 @@ defmodule Dataloader.KV do
     end
 
     defp merge(acc, results) do
-      Map.merge(acc, results, fn _, v1, v2 ->
-        Map.merge(v1, v2)
-      end)
+      Dataloader.KV.__merge_results__(acc, results)
     end
 
     def put(source, _batch, _id, nil) do

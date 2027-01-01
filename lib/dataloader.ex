@@ -149,8 +149,12 @@ defmodule Dataloader do
 
       emit_start_event(id, system_time, dataloader)
 
+      # Tasks get a copy of everything they are given and copy it back, so what
+      # was loaded before stays here. Otherwise each run costs more than the last.
+      {cached_results, sources} = take_results(dataloader.sources)
+
       {async_sources, sync_sources} =
-        dataloader.sources
+        sources
         |> Enum.split_with(fn {_name, source} -> Dataloader.Source.async?(source) end)
 
       async_source_results =
@@ -186,7 +190,7 @@ defmodule Dataloader do
         async_source_results
         |> Stream.concat(sync_source_results)
         |> Stream.map(fn
-          {_source, {:ok, {name, source}}} -> {name, source}
+          {_source, {:ok, {name, source}}} -> {name, put_results(source, cached_results[name])}
           {_source, {:error, reason}} -> {:error, reason}
         end)
         |> Map.new()
@@ -199,6 +203,27 @@ defmodule Dataloader do
     else
       dataloader
     end
+  end
+
+  # Only for the sources of this library, which can merge their results back. Any
+  # other source may need them in `run/1`, and is passed on as it is.
+  defp take_results(sources) do
+    Enum.reduce(sources, {%{}, %{}}, fn {name, source}, {results, sources} ->
+      if keeps_results?(source) do
+        {Map.put(results, name, source.results), Map.put(sources, name, %{source | results: %{}})}
+      else
+        {results, Map.put(sources, name, source)}
+      end
+    end)
+  end
+
+  defp keeps_results?(%module{}), do: function_exported?(module, :__merge_results__, 2)
+  defp keeps_results?(_), do: false
+
+  defp put_results(source, nil), do: source
+
+  defp put_results(%module{} = source, cached) do
+    %{source | results: module.__merge_results__(cached, source.results)}
   end
 
   defp emit_start_event(id, system_time, dataloader) do
